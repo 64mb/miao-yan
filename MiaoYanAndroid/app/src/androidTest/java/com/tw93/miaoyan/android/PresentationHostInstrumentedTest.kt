@@ -8,7 +8,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -50,10 +49,7 @@ class PresentationHostInstrumentedTest {
     fun backExitsThePresentationHost() {
         compose.waitUntil(timeoutMillis = 30_000) { PresentationTestActivity.reportedSlide.get() == 0 }
 
-        compose.waitUntil(timeoutMillis = 10_000) { compose.activity.hasWindowFocus() }
-        InstrumentationRegistry.getInstrumentation().uiAutomation
-            .executeShellCommand("input keyevent BACK")
-            .use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
 
         val closed = compose.onNodeWithText("Presentation closed")
         compose.waitUntil(timeoutMillis = 10_000) { closed.isDisplayed() }
