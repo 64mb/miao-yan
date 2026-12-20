@@ -50,7 +50,10 @@ class PresentationHostInstrumentedTest {
     fun backExitsThePresentationHost() {
         compose.waitUntil(timeoutMillis = 30_000) { PresentationTestActivity.reportedSlide.get() == 0 }
 
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(timeoutMillis = 10_000) { compose.activity.hasWindowFocus() }
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("input keyevent BACK")
+            .use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
 
         val closed = compose.onNodeWithText("Presentation closed")
         compose.waitUntil(timeoutMillis = 10_000) { closed.isDisplayed() }
