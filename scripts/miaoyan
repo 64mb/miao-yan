@@ -113,7 +113,7 @@ urlencode() {
 # Find note file by title (searches recursively, excludes Trash)
 find_note() {
     local title="${1%.md}"
-    find "$NOTES_PATH" -name "*.md" -not -path "*/Trash/*" | while read -r f; do
+    find "$NOTES_PATH" -name "*.md" -not -path "*/Trash/*" -not -path "*/.Trash/*" | while read -r f; do
         basename="${f##*/}"
         name="${basename%.md}"
         [[ "$name" == "$title" ]] && echo "$f" && return
@@ -202,7 +202,7 @@ cmd_list() {
             exit 1
         fi
 
-        find "$search_path" -type f -name "*.md" -not -path "*/Trash/*" | while read -r f; do
+        find "$search_path" -type f -name "*.md" -not -path "*/Trash/*" -not -path "*/.Trash/*" | while read -r f; do
             rel_path="${f#$search_path/}"
             [[ "$rel_path" == */* ]] && continue
             # Keep output relative to notes root
@@ -213,7 +213,7 @@ cmd_list() {
     
     find "$search_path" -mindepth 1 -maxdepth 1 -type d -not -name "Trash" -not -name ".*" | while read -r d; do
         # Only show top-level folders that actually contain markdown notes.
-        if find "$d" -type f -name "*.md" -not -path "*/Trash/*" -print -quit | grep -q .; then
+        if find "$d" -type f -name "*.md" -not -path "*/Trash/*" -not -path "*/.Trash/*" -print -quit | grep -q .; then
             echo "${d#$NOTES_PATH/}"
         fi
     done | sort
@@ -235,9 +235,9 @@ cmd_search() {
     tmp_file=$(mktemp)
 
     if command -v rg >/dev/null 2>&1; then
-        rg -n --no-heading --color never -F --glob "*.md" --glob "!**/Trash/**" -- "$query" "$NOTES_PATH" >"$tmp_file" || true
+        rg -n --no-heading --color never -F --glob "*.md" --glob "!**/Trash/**" --glob "!**/.Trash/**" -- "$query" "$NOTES_PATH" >"$tmp_file" || true
     else
-        find "$NOTES_PATH" -type f -name "*.md" -not -path "*/Trash/*" -exec grep -nH -- "$query" {} + >"$tmp_file" 2>/dev/null || true
+        find "$NOTES_PATH" -type f -name "*.md" -not -path "*/Trash/*" -not -path "*/.Trash/*" -exec grep -FnH -- "$query" {} + >"$tmp_file" 2>/dev/null || true
     fi
 
     if [[ ! -s "$tmp_file" ]]; then

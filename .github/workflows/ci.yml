@@ -189,6 +189,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check CLI Trash exclusions
+        run: bash scripts/test-cli-trash.sh
+
       - name: Render appcast description HTML
         run: bash scripts/release-ci/notes_to_html.sh .github/RELEASE_NOTES.md > /tmp/description.html
 

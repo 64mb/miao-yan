@@ -31,7 +31,7 @@ public class Note: NSObject {
     // Debounce for save operations
     private var saveWorkItem: DispatchWorkItem?
     private var hasUnpersistedChanges = false
-    private var isRetired = false
+    private(set) var isRetired = false
     private var allowsInitialFileCreation = false
     public var hasPendingSave: Bool {
         guard !isRetired else { return false }

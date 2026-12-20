@@ -63,6 +63,29 @@ class LocalLibraryRepositoryTest {
     }
 
     @Test
+    fun malformedUtf8CannotBeOpenedForLossyEditing() = runBlocking {
+        val repository = LocalLibraryRepository(context)
+        val note = repository.createRootNote("Imported").note
+        val file = File(root, note.relativePath)
+        val bytes = byteArrayOf(65, 0xC3.toByte(), 40)
+        file.writeBytes(bytes)
+
+        val failure = runCatching { repository.open(note) }.exceptionOrNull()
+        assertTrue(failure is java.nio.charset.CharacterCodingException)
+        assertTrue(file.readBytes().contentEquals(bytes))
+    }
+
+    @Test
+    fun invalidSurrogateCannotReplaceSavedText() = runBlocking {
+        val repository = LocalLibraryRepository(context)
+        val saved = repository.save(repository.createRootNote("Draft"), "Valid 🐈 \uFFFD")
+
+        val failure = runCatching { repository.save(saved, "Broken \uD800") }.exceptionOrNull()
+        assertTrue(failure is java.nio.charset.CharacterCodingException)
+        assertEquals(saved.text, repository.open(saved.note).text)
+    }
+
+    @Test
     fun createSaveRenameTrashAndRestoreStayCanonicalAndRecoverable() = runBlocking {
         val repository = LocalLibraryRepository(context)
         val created = repository.createRootNote("Draft")

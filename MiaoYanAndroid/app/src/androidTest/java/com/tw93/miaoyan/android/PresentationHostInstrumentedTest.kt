@@ -5,9 +5,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -49,9 +49,11 @@ class PresentationHostInstrumentedTest {
     fun backExitsThePresentationHost() {
         compose.waitUntil(timeoutMillis = 30_000) { PresentationTestActivity.reportedSlide.get() == 0 }
 
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
 
-        compose.onNodeWithText("Presentation closed").assertIsDisplayed()
+        val closed = compose.onNodeWithText("Presentation closed")
+        compose.waitUntil(timeoutMillis = 10_000) { closed.isDisplayed() }
+        closed.assertIsDisplayed()
     }
 
     @Test

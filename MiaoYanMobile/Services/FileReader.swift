@@ -433,9 +433,9 @@ enum NoteFileStore {
         }.value
     }
 
-    static func write(content: String, to url: URL) async throws {
+    static func write(content: String, to url: URL, requireExisting: Bool = false) async throws {
         try await Task.detached(priority: .userInitiated) {
-            try coordinatedWriteString(content, to: url)
+            try coordinatedWriteString(content, to: url, requireExisting: requireExisting)
         }.value
     }
 
@@ -943,7 +943,7 @@ enum NoteFileStore {
         return content
     }
 
-    nonisolated static func coordinatedWriteString(_ content: String, to url: URL) throws {
+    nonisolated static func coordinatedWriteString(_ content: String, to url: URL, requireExisting: Bool = false) throws {
         var coordinationError: NSError?
         var writeError: Error?
         let coordinator = NSFileCoordinator()
@@ -953,6 +953,9 @@ enum NoteFileStore {
         // replacement rather than an in-place mutation.
         coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { writeURL in
             do {
+                if requireExisting && !FileManager.default.fileExists(atPath: writeURL.path) {
+                    throw CocoaError(.fileNoSuchFile)
+                }
                 try content.write(to: writeURL, atomically: true, encoding: .utf8)
             } catch {
                 writeError = error

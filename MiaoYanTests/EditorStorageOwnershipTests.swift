@@ -105,6 +105,25 @@ final class EditorStorageOwnershipTests: XCTestCase {
     }
 
     @MainActor
+    func testRetiredBufferCannotOverwriteReplacementAtSamePath() throws {
+        let original = makeNote("reused.md", body: "old content")
+        let storage = Storage()
+        original.sharedStorage = storage
+        storage.add(original)
+        let editor = EditTextView(frame: .zero)
+        editor.publishStorage(NSAttributedString(string: "stale edits"), owner: original)
+
+        try FileManager.default.moveItem(at: original.url, to: tempDir.appendingPathComponent("moved.md"))
+        storage.retireMissingNotes(in: original.project)
+        let replacement = makeNote("reused.md", body: "replacement")
+
+        XCTAssertFalse(editor.saveTextStorageContent(to: replacement))
+        XCTAssertEqual(replacement.content.string, "replacement")
+        XCTAssertFalse(editor.saveTextStorageContent(to: original))
+        XCTAssertEqual(original.content.string, "old content")
+    }
+
+    @MainActor
     func testRefusesSaveFromClearedBuffer() {
         let noteA = makeNote("a.md", body: "AAA original")
         let editor = EditTextView(frame: .zero)

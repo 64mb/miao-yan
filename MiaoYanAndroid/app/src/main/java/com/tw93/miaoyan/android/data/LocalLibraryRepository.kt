@@ -130,7 +130,7 @@ class LocalLibraryRepository(
     suspend fun open(note: LibraryNote): OpenNote = withLibraryAccess {
         val file = checkedNoteFile(note.relativePath)
         val bytes = readNoteBytes(file)
-        OpenNote(note = file.toLibraryNote(note.relativePath), text = bytes.toString(Charsets.UTF_8), contentHash = sha256(bytes))
+        OpenNote(note = file.toLibraryNote(note.relativePath), text = bytes.decodeToString(throwOnInvalidSequence = true), contentHash = sha256(bytes))
     }
 
     suspend fun createNote(folderRelativePath: String, inputName: String): OpenNote = withLibraryAccess {
@@ -343,7 +343,7 @@ class LocalLibraryRepository(
         check(sha256(currentBytes) == snapshot.contentHash) {
             "The note changed outside MiaoYan. Refresh it before saving."
         }
-        val newBytes = newText.toByteArray(Charsets.UTF_8)
+        val newBytes = newText.encodeToByteArray(throwOnInvalidSequence = true)
         require(newBytes.size <= MaximumNoteBytes) { "The note is larger than 8 MiB and cannot be saved." }
         atomicWrite(file, newBytes)
         val verified = readNoteBytes(file)
