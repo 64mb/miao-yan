@@ -210,7 +210,7 @@ struct NoteDetailView: View {
                     content: Binding(
                         get: { content },
                         set: { updated in
-                            guard hasLoadedContent, !changingLocation, updated != content else { return }
+                            guard hasLoadedContent, !changingLocation, !updated.utf8.elementsEqual(content.utf8) else { return }
                             content = updated
                             scheduleAutosave()
                         }
