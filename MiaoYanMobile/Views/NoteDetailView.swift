@@ -142,7 +142,8 @@ struct NoteDetailView: View {
     /// must cover the whole gap or the user stares at blank paper.
     @State private var readerReady = false
     @State private var showSkeleton = false
-    @State private var isApplyingLoadedContent = false
+    @State private var activeWrite: Task<Void, Never>?
+    @State private var changingLocation = false
     @State private var chromeVisible = true
     @State private var isEditing = false
     @State private var showDeleteAlert = false
@@ -206,7 +207,14 @@ struct NoteDetailView: View {
             if isEditing {
                 NoteEditView(
                     note: note,
-                    content: $content,
+                    content: Binding(
+                        get: { content },
+                        set: { updated in
+                            guard hasLoadedContent, !changingLocation, updated != content else { return }
+                            content = updated
+                            scheduleAutosave()
+                        }
+                    ),
                     saveState: saveState,
                     bodyFont: fontFamily.uiFont(size: fontSize.points)
                 )
@@ -274,7 +282,7 @@ struct NoteDetailView: View {
                         // clobbered: the editor opens on the empty binding,
                         // then the async disk read lands and replaces
                         // `content`, erasing everything typed meanwhile.
-                        .disabled(!hasLoadedContent)
+                        .disabled(!hasLoadedContent || changingLocation)
 
                         // Menu intentionally carries secondary reader and note
                         // management actions. ShareLink used to live in the bar
@@ -317,6 +325,7 @@ struct NoteDetailView: View {
             await loadMoveTargets()
         }
         .onAppear {
+            guard !hasLoadedContent || (activeWrite == nil && saveState == .saved) else { return }
             loadContent()
         }
         .onDisappear {
@@ -331,13 +340,6 @@ struct NoteDetailView: View {
         }
         .onChange(of: fontFamilyRaw) {
             renderContent()
-        }
-        .onChange(of: content) {
-            guard hasLoadedContent, !isApplyingLoadedContent else { return }
-            scheduleAutosave()
-            if !isEditing {
-                renderContent()
-            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -409,7 +411,6 @@ struct NoteDetailView: View {
         hasLoadedContent = false
         renderedHTML = nil
         readerReady = false
-        isApplyingLoadedContent = true
         loadTask?.cancel()
         renderTask?.cancel()
         scheduleSkeletonReveal()
@@ -444,7 +445,6 @@ struct NoteDetailView: View {
                 } catch {
                     guard !Task.isCancelled else { return }
                     saveState = .failed(error.localizedDescription)
-                    isApplyingLoadedContent = false
                     showToast("Reload")
                     return
                 }
@@ -453,7 +453,6 @@ struct NoteDetailView: View {
                 lastKnownModifiedDate = resolvedModifiedDate
                 saveState = .saved
                 hasLoadedContent = true
-                isApplyingLoadedContent = false
                 return
             }
 
@@ -464,7 +463,6 @@ struct NoteDetailView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 saveState = .failed(error.localizedDescription)
-                isApplyingLoadedContent = false
                 showToast("Reload")
                 return
             }
@@ -481,7 +479,6 @@ struct NoteDetailView: View {
             saveState = .saved
             hasLoadedContent = true
             installRenderedHTML(html)
-            isApplyingLoadedContent = false
         }
     }
 
@@ -556,38 +553,57 @@ struct NoteDetailView: View {
     }
 
     private func flushSave(force: Bool = false) {
-        guard hasLoadedContent, saveState != .saved, saveState != .saving else { return }
+        guard hasLoadedContent, saveState != .saved, activeWrite == nil else { return }
         saveTask?.cancel()
+        let initialContent = content
+        activeWrite = Task { @MainActor in
+            defer { activeWrite = nil }
+            var overwrite = force
+            var snapshot = initialContent
+            while true {
+                let url = note.url
+                let knownDate = lastKnownModifiedDate
+                saveState = .saving
+                let diskDate = await NoteFileStore.modificationDateOffMain(for: url)
+                if !overwrite, diskDate > knownDate.addingTimeInterval(Self.conflictTimestampSlack) {
+                    saveState = .conflict
+                    showConflictAlert = true
+                    showToast("Updated elsewhere")
+                    Haptics.warning()
+                    return
+                }
 
-        let snapshot = content
-        let url = note.url
-        let knownDate = lastKnownModifiedDate
-
-        Task { @MainActor in
-            let diskDate = await NoteFileStore.modificationDateOffMain(for: url)
-            if !force, diskDate > knownDate.addingTimeInterval(Self.conflictTimestampSlack) {
-                saveState = .conflict
-                showConflictAlert = true
-                showToast("Updated elsewhere")
-                Haptics.warning()
-                return
-            }
-
-            saveState = .saving
-            do {
-                try await NoteFileStore.write(content: snapshot, to: url)
-                let updatedDate = await NoteFileStore.modificationDateOffMain(for: url)
-                lastKnownModifiedDate = updatedDate
-                saveState = .saved
-                // No haptic on successful autosave: this fires every 800ms while
-                // the user is typing and would buzz the phone constantly. The
-                // SaveStatusPill in the editor sheet already shows progress.
-            } catch {
-                saveState = .failed(error.localizedDescription)
-                showToast("Save failed")
-                Haptics.error()
+                do {
+                    try await NoteFileStore.write(content: snapshot, to: url, requireExisting: true)
+                    lastKnownModifiedDate = await NoteFileStore.modificationDateOffMain(for: url)
+                    overwrite = false
+                    // edits during either await must survive completion of the previous snapshot
+                    let latest = content
+                    if latest.utf8.elementsEqual(snapshot.utf8) {
+                        saveState = .saved
+                        return
+                    }
+                    snapshot = latest
+                } catch {
+                    saveState = .failed(error.localizedDescription)
+                    showToast("Save failed")
+                    Haptics.error()
+                    return
+                }
             }
         }
+    }
+
+    private func prepareLocationChange() async -> Bool {
+        guard !changingLocation, !isEditing else { return false }
+        changingLocation = true
+        flushSave()
+        await activeWrite?.value
+        if hasLoadedContent && saveState != .saved {
+            changingLocation = false
+            return false
+        }
+        return true
     }
 
     // MARK: - Conflict / reload
@@ -622,6 +638,7 @@ struct NoteDetailView: View {
 
     private func deleteNote() {
         Task { @MainActor in
+            guard await prepareLocationChange() else { return }
             do {
                 try await NoteFileStore.trash(note, libraryRoot: appState.rootURL)
                 Haptics.success()
@@ -631,7 +648,7 @@ struct NoteDetailView: View {
                 onDeleted?()
                 dismiss()
             } catch {
-                saveState = .failed(error.localizedDescription)
+                changingLocation = false
                 showToast("Move failed")
                 Haptics.error()
             }
@@ -659,14 +676,14 @@ struct NoteDetailView: View {
         let newTitle = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !newTitle.isEmpty, newTitle != note.title else { return }
         Task { @MainActor in
+            guard await prepareLocationChange() else { return }
             do {
-                // Any in-flight autosave targets the old URL; NSFileCoordinator
-                // serializes the write against the move, so ordering is safe.
                 let newURL = try await NoteFileStore.rename(note, to: newTitle)
                 Haptics.success()
                 CloudSyncManager.shared.notifyExternalChange()
                 reopen(at: newURL)
             } catch {
+                changingLocation = false
                 showToast("Rename failed")
                 Haptics.error()
             }
@@ -675,12 +692,14 @@ struct NoteDetailView: View {
 
     private func performMove(to folder: URL) {
         Task { @MainActor in
+            guard await prepareLocationChange() else { return }
             do {
                 let newURL = try await NoteFileStore.move(note, to: folder)
                 Haptics.success()
                 CloudSyncManager.shared.notifyExternalChange()
                 reopen(at: newURL)
             } catch {
+                changingLocation = false
                 showToast("Move failed")
                 Haptics.error()
             }
@@ -692,6 +711,10 @@ struct NoteDetailView: View {
     /// selection to the new URL so the note stays open; on iPhone, pop
     /// back to the list, which reflects the change on its next reload.
     private func reopen(at newURL: URL) {
+        guard newURL != note.url else {
+            changingLocation = false
+            return
+        }
         if let onOpenNote {
             onOpenNote(NoteFile(url: newURL))
         } else {
@@ -739,7 +762,7 @@ struct NoteDetailView: View {
     private func beginEditing() {
         // Same invariant as the disabled edit button: never mount the editor
         // before the disk content is in `content`.
-        guard hasLoadedContent else { return }
+        guard hasLoadedContent, !changingLocation else { return }
         // Editing needs the nav bar (it hosts Done); make sure a previous
         // tap-to-hide state doesn't leave the user without an exit.
         setChromeVisible(true, duration: 0.18)

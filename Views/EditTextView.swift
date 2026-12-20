@@ -1021,6 +1021,8 @@ class EditTextView: NSTextView, @preconcurrency NSTextFinderClient {
             AppDelegate.trackError(mismatch, context: "EditTextView.saveTextStorageContent.ownerGuard")
             return false
         }
+        // a replacement file can reuse the retired owner’s path
+        guard !owner.isRetired, !note.isRetired else { return false }
         let string = storage.attributedSubstring(from: NSRange(0..<storage.length))
         let newContent =
             NSMutableAttributedString(attributedString: string)
