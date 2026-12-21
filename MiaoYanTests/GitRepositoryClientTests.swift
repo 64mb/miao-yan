@@ -158,14 +158,31 @@ final class GitRepositoryClientTests: XCTestCase {
         let currentRemoteRevision = try await firstClient.originMainRevision(in: firstURL)
         let localRevision = try XCTUnwrap(currentLocalRevision)
         let remoteRevision = try XCTUnwrap(currentRemoteRevision)
+        let context = GitSyncConflictContext(
+            localRevision: localRevision,
+            remoteRevision: remoteRevision,
+            files: files,
+            recoveryRevision: localRevision
+        )
+        do {
+            _ = try await firstClient.resolveOriginMainConflicts(
+                in: firstURL,
+                context: context,
+                resolutions: [.init(path: "note.md", choice: .remote), .init(path: "note.md", choice: .remote)],
+                authorName: "MiaoYan Tests",
+                authorEmail: "tests@localhost"
+            )
+            XCTFail("Duplicate resolutions must be rejected")
+        } catch GitRepositoryError.operationFailed(let operation, _) {
+            XCTAssertEqual(operation, "conflict resolution")
+        }
+        let unchangedRevision = try await firstClient.headRevision(in: firstURL)
+        XCTAssertEqual(unchangedRevision, localRevision)
+        XCTAssertEqual(try String(contentsOf: firstURL.appendingPathComponent("note.md")), "local conflict\n")
+
         let resolved = try await firstClient.resolveOriginMainConflicts(
             in: firstURL,
-            context: GitSyncConflictContext(
-                localRevision: localRevision,
-                remoteRevision: remoteRevision,
-                files: files,
-                recoveryRevision: localRevision
-            ),
+            context: context,
             resolutions: [.init(path: "note.md", choice: .remote)],
             authorName: "MiaoYan Tests",
             authorEmail: "tests@localhost"
@@ -173,6 +190,54 @@ final class GitRepositoryClientTests: XCTestCase {
         XCTAssertEqual(resolved, .mergeCommit)
         XCTAssertEqual(try String(contentsOf: firstURL.appendingPathComponent("note.md")), "remote conflict\n")
         try await firstClient.pushMain(in: firstURL, configuredRemoteURL: remoteURL, authentication: authentication)
+    }
+
+    func testOfflineCommitSurvivesFailedFetchAndPushThenPublishesAfterReopen() async throws {
+        git_libgit2_init()
+        defer { git_libgit2_shutdown() }
+
+        let remote = temporaryDirectory.appendingPathComponent("remote.git", isDirectory: true)
+        let offline = temporaryDirectory.appendingPathComponent("offline.git", isDirectory: true)
+        var bare: OpaquePointer?
+        XCTAssertEqual(git_repository_init(&bare, remote.path, 1), 0)
+        git_repository_free(bare)
+        let root = temporaryDirectory.appendingPathComponent("local", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let client = GitRepositoryClient(allowFileRemotesForTesting: true)
+        let auth = GitHTTPAuthentication(username: "", token: "")
+        try await client.prepareRepository(at: root, remoteURL: remote)
+        try FileManager.default.moveItem(at: remote, to: offline)
+        let path = "draft.md"
+        let body = "offline edit 🐈\n"
+        try body.write(to: root.appendingPathComponent(path), atomically: true, encoding: .utf8)
+        try await client.stage(relativePaths: [path], in: root)
+        let committed = try await commit(client, at: root, message: "Offline edit")
+        XCTAssertTrue(committed)
+        let revision = try await client.headRevision(in: root)
+        do {
+            try await client.fetchOrigin(in: root, configuredRemoteURL: remote, authentication: auth)
+            XCTFail("Fetch must fail offline")
+        } catch GitRepositoryError.operationFailed(let operation, _) {
+            XCTAssertEqual(operation, "fetch")
+        }
+        do {
+            try await client.pushMain(in: root, configuredRemoteURL: remote, authentication: auth)
+            XCTFail("Push must fail offline")
+        } catch GitRepositoryError.operationFailed(let operation, _) {
+            XCTAssertEqual(operation, "push")
+        }
+        try FileManager.default.moveItem(at: offline, to: remote)
+        let reopened = GitRepositoryClient(allowFileRemotesForTesting: true)
+        try await reopened.prepareRepository(at: root, remoteURL: remote)
+        let restored = try await reopened.headRevision(in: root)
+        XCTAssertEqual(restored, revision)
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent(path)), body)
+        try await reopened.pushMain(in: root, configuredRemoteURL: remote, authentication: auth)
+        let clone = temporaryDirectory.appendingPathComponent("clone", isDirectory: true)
+        try await reopened.clone(remoteURL: remote, to: clone, authentication: auth)
+        let published = try await reopened.headRevision(in: clone)
+        XCTAssertEqual(published, revision)
+        XCTAssertEqual(try String(contentsOf: clone.appendingPathComponent(path)), body)
     }
 
     func testProductionClientRejectsNonHTTPSRemote() async throws {

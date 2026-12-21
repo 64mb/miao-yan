@@ -52,6 +52,20 @@ internal object GitConflictResolver {
         if (expectedPaths.isEmpty() || choices.keys != expectedPaths) {
             throw GitSyncException.Configuration("Choose Local or Remote for every conflicting file.")
         }
+        // reject incompatible choices before [DirCacheEditor] silently replaces a file or subtree
+        val selected = details.files.filter { file ->
+            if (choices[file.path] == GitConflictChoice.Remote) file.remoteExists else file.localExists
+        }.mapTo(hashSetOf()) { GitSyncPathPolicy.collisionKey(it.path) }
+        for (path in selected) {
+            var slash = path.indexOf('/')
+            while (slash >= 0) {
+                val parent = path.substring(0, slash)
+                if (parent in selected) {
+                    throw GitSyncException.Configuration("Choose either the file $parent or the files inside it.")
+                }
+                slash = path.indexOf('/', slash + 1)
+            }
+        }
         val localId = parseCommit(details.localCommit)
         val remoteId = parseCommit(details.remoteCommit)
         val remoteEntries = entries(repository, remoteId)

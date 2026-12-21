@@ -799,8 +799,8 @@ actor GitRepositoryClient {
         try Self.validateExpectedRevision(context.remoteRevision, actual: remoteOID, operation: "conflict resolution remote revision")
 
         let expectedPaths = Set(context.files.map(\.path))
-        let choices = Dictionary(uniqueKeysWithValues: resolutions.map { ($0.path, $0.choice) })
-        guard expectedPaths == Set(choices.keys) else {
+        let choices = Dictionary(resolutions.map { ($0.path, $0.choice) }, uniquingKeysWith: { first, _ in first })
+        guard resolutions.count == choices.count, expectedPaths == Set(choices.keys) else {
             throw GitRepositoryError.operationFailed(operation: "conflict resolution", message: "Every conflict must have exactly one resolution")
         }
 
