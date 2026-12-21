@@ -3,6 +3,8 @@ package com.tw93.miaoyan.android
 import com.tw93.miaoyan.android.git.GitConflictChoice
 import com.tw93.miaoyan.android.git.GitConflictResolver
 import com.tw93.miaoyan.android.git.GitSyncConfig
+import com.tw93.miaoyan.android.git.GitSyncException
+import org.junit.Assert.assertThrows
 import java.io.File
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.ResetCommand
@@ -63,6 +65,34 @@ class GitConflictResolverTest {
             assertFalse(File(directory, "note.md").readText().contains("local complete version"))
             RevWalk(git.repository).use { walk ->
                 assertEquals(2, walk.parseCommit(resolution).parentCount)
+            }
+        }
+    }
+
+    @Test
+    fun rejectsSelectingBothAFileAndItsDescendant() {
+        val directory = temporaryFolder.newFolder("file-directory")
+        Git.init().setDirectory(directory).setInitialBranch("main").call().use { git ->
+            val base = commit(git, directory, mapOf("base.md" to "base"), "base")
+            File(directory, "folder.md").mkdir()
+            val remote = commit(git, directory, mapOf("folder.md/note.md" to "remote"), "remote")
+            git.reset().setMode(ResetCommand.ResetType.HARD).setRef(base.name).call()
+            val local = commit(git, directory, mapOf("folder.md" to "local"), "local")
+            val details = GitConflictResolver.describe(git.repository, local, remote, emptyMap())
+            val config = GitSyncConfig("https://example.com/notes.git", "MiaoYan", "android@example.com", false)
+            assertThrows(GitSyncException.Configuration::class.java) {
+                GitConflictResolver.createResolutionCommit(
+                    git.repository,
+                    details,
+                    mapOf("folder.md" to GitConflictChoice.Local, "folder.md/note.md" to GitConflictChoice.Remote),
+                    config,
+                )
+            }
+            val resolution = GitConflictResolver.createResolutionCommit(
+                git.repository, details, details.files.associate { it.path to GitConflictChoice.Remote }, config,
+            )
+            RevWalk(git.repository).use { walk ->
+                assertEquals(walk.parseCommit(remote).tree.id, walk.parseCommit(resolution).tree.id)
             }
         }
     }

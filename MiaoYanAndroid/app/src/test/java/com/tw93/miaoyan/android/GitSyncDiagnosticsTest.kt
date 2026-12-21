@@ -1,5 +1,6 @@
 package com.tw93.miaoyan.android
 
+import com.tw93.miaoyan.android.git.GitCredentials
 import com.tw93.miaoyan.android.git.GitSyncDiagnostics
 import com.tw93.miaoyan.android.git.GitSyncException
 import org.junit.Assert.assertFalse
@@ -10,6 +11,13 @@ import org.junit.Test
 import java.util.concurrent.CancellationException
 
 class GitSyncDiagnosticsTest {
+    @Test
+    fun credentialsAreRedactedWhenFormatted() {
+        val credentials = GitCredentials("private-user", "secret-token")
+        assertFalse(credentials.toString().contains("secret-token"))
+        assertFalse(credentials.toString().contains("private-user"))
+    }
+
     @Test
     fun diagnosticIncludesEntireCauseChainButRedactsRemoteAndCredentials() {
         val root = IllegalStateException(

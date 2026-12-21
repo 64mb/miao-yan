@@ -3,6 +3,44 @@ import XCTest
 @testable import MiaoYan
 
 final class GitSyncFoundationTests: XCTestCase {
+    func testGitTrashInterop() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["MIAOYAN_INTEROP_ROOT"] else {
+            throw XCTSkip("Run scripts/test-trash-interop.sh with both toolchains")
+        }
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        let remote = root.appendingPathComponent("remote.git", isDirectory: true)
+        let auth = GitHTTPAuthentication(username: "", token: "")
+        let client = GitRepositoryClient(allowFileRemotesForTesting: true)
+        let name = "План 🐈.md"
+        let id = "e672a101-7c86-4bb3-89d9-e8f0fe582a72"
+        let payload = ".Trash/items/\(id)/\(name)"
+        let manifest = GitSyncedTrashManifestCodec.relativePath
+        let text = "跨平台\n"
+        if environment["MIAOYAN_INTEROP_PHASE"] == "verify" {
+            let copy = root.appendingPathComponent("verified", isDirectory: true)
+            try await client.clone(remoteURL: remote, to: copy, authentication: auth)
+            XCTAssertEqual(try String(contentsOf: copy.appendingPathComponent(name), encoding: .utf8), text)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: copy.appendingPathComponent(payload).path))
+            let data = try String(contentsOf: copy.appendingPathComponent(manifest), encoding: .utf8)
+            XCTAssertEqual(GitSyncedTrashManifestCodec.decodeValidated(data), [])
+            try Data().write(to: root.appendingPathComponent("verified.ok"))
+            return
+        }
+        let copy = root.appendingPathComponent("mac", isDirectory: true)
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
+        try await client.prepareRepository(at: copy, remoteURL: remote)
+        let file = copy.appendingPathComponent(payload)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let entry = GitSyncedTrashManifestEntry(id: id, originalRelativePath: name, trashRelativePath: payload, deletedAtMilliseconds: 123)
+        try GitSyncedTrashManifestCodec.encode([entry]).write(to: copy.appendingPathComponent(manifest), atomically: true, encoding: .utf8)
+        try await client.stage(relativePaths: [payload, manifest], in: copy)
+        let committed = try await client.commitIndex(in: copy, message: "Trash", authorName: "Test", authorEmail: "test@localhost")
+        XCTAssertTrue(committed)
+        try await client.pushMain(in: copy, configuredRemoteURL: remote, authentication: auth)
+    }
+
     private actor SyncRecorder {
         private(set) var roots = [URL]()
         private var shouldWait = false

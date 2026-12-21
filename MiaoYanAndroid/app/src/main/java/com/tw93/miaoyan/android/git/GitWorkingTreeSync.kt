@@ -87,6 +87,7 @@ class GitWorkingTreeSync(context: Context) {
                             .call()
                     }
                 } catch (error: Throwable) {
+                    GitSyncDiagnostics.rethrowIfFatal(error)
                     throw GitSyncException.Remote("HTTPS fetch from origin/main failed.", error)
                 }
                 requireExactDestination(fetchResult.uri.toString(), config.repositoryUrl)
@@ -453,6 +454,7 @@ class GitWorkingTreeSync(context: Context) {
                     .call()
             }
         } catch (error: Throwable) {
+            GitSyncDiagnostics.rethrowIfFatal(error)
             throw GitSyncException.Remote("HTTPS push to origin/main failed; the local commit is retained.", error)
         }
         val resultList = results.toList()

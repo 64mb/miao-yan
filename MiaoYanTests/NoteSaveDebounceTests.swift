@@ -165,6 +165,14 @@ final class NoteSaveDebounceTests: XCTestCase {
         XCTAssertTrue(note.needsSave, "the unsaved edit remains retryable if the file returns")
         XCTAssertFalse(note.flushPendingSave(globalStorage: false))
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+
+        try FileManager.default.moveItem(at: quarantineURL, to: url)
+        XCTAssertTrue(note.flushPendingSave(globalStorage: false))
+        XCTAssertFalse(note.needsSave)
+        let reopened = Note(url: url, with: project)
+        await reopened.forceReloadAsync()
+        XCTAssertEqual(reopened.content.string, "pending edit")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDir.path), [url.lastPathComponent])
     }
 
     @MainActor

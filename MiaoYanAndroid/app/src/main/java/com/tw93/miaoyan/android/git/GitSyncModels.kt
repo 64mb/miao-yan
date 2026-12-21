@@ -24,6 +24,8 @@ data class GitSyncConfig(
 }
 
 data class GitCredentials(val username: String, val personalAccessToken: String) {
+    override fun toString(): String = "GitCredentials(<redacted>)"
+
     fun validated(): GitCredentials {
         if (username.isBlank() || username.hasCredentialControls() || username.length > 1_024) {
             throw GitSyncException.Configuration("Enter a valid HTTPS username.")

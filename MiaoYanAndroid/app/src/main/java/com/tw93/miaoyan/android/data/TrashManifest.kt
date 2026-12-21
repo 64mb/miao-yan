@@ -29,10 +29,12 @@ object TrashManifestCodec {
         }
     }
 
-    fun decode(content: String): List<TrashManifestEntry> {
-        val lines = content.lineSequence().toList()
-        if (lines.firstOrNull() != Header) return emptyList()
-        return lines.drop(1).mapNotNull { line ->
+    fun decode(content: String): List<TrashManifestEntry> = decodeLines(content.lineSequence())
+
+    internal fun decodeLines(lines: Sequence<String>): List<TrashManifestEntry> {
+        val iterator = lines.iterator()
+        if (!iterator.hasNext() || iterator.next() != Header) return emptyList()
+        return iterator.asSequence().mapNotNull { line ->
             if (line.isBlank()) return@mapNotNull null
             val encodedFields = line.split('\t')
             if (encodedFields.size != FieldCount) return@mapNotNull null
@@ -43,7 +45,7 @@ object TrashManifestCodec {
                 trashRelativePath = fields[2],
                 deletedAtMillis = fields[3].toLongOrNull() ?: return@mapNotNull null,
             )
-        }
+        }.toList()
     }
 
     private fun encodeField(value: String): String =
@@ -61,7 +63,7 @@ class TrashManifestStore(
     private val atomicWriter: (File, ByteArray) -> Unit,
 ) {
     fun load(): List<TrashManifestEntry> = runCatching {
-        if (file.isFile) TrashManifestCodec.decode(file.readText(Charsets.UTF_8)) else emptyList()
+        if (file.isFile) file.useLines(Charsets.UTF_8, TrashManifestCodec::decodeLines) else emptyList()
     }.getOrDefault(emptyList())
 
     fun upsert(entry: TrashManifestEntry) {
