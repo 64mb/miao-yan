@@ -124,6 +124,8 @@ jobs:
     needs: android-fast
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -146,7 +148,6 @@ jobs:
       - name: Build previous Android source with the same temporary signing key
         if: github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/V')
         run: |
-          git fetch --unshallow --tags origin
           gradle_file=MiaoYanAndroid/app/build.gradle.kts
           current=$(awk '$1 == "versionCode" {print $3; exit}' "$gradle_file")
           previous=""
