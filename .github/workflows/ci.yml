@@ -145,8 +145,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Build previous Android source with the same temporary signing key
-        if: github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/V')
+      - name: Build both Android versions with the same temporary signing key
+        if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/V')
         run: |
           gradle_file=MiaoYanAndroid/app/build.gradle.kts
           current=$(awk '$1 == "versionCode" {print $3; exit}' "$gradle_file")
@@ -160,7 +160,13 @@ jobs:
           done < <(git tag --merged HEAD --list 'V*' --sort=-version:refname)
           test -n "$previous"
           git worktree add --detach "$RUNNER_TEMP/previous" "$previous"
-          "$RUNNER_TEMP/previous/MiaoYanAndroid/gradlew" -p "$RUNNER_TEMP/previous/MiaoYanAndroid" :app:assembleLocalRelease
+          key="$RUNNER_TEMP/upgrade.jks"
+          keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias upgrade -keyalg RSA -dname CN=CI
+          for project in "$RUNNER_TEMP/previous/MiaoYanAndroid" MiaoYanAndroid; do
+            "$project/gradlew" -p "$project" :app:assembleLocalRelease \
+              -Pandroid.injected.signing.store.file="$key" -Pandroid.injected.signing.store.password=android \
+              -Pandroid.injected.signing.key.alias=upgrade -Pandroid.injected.signing.key.password=android
+          done
           cp "$RUNNER_TEMP/previous/MiaoYanAndroid/app/build/outputs/apk/localRelease/app-localRelease.apk" "$RUNNER_TEMP/previous.apk"
 
       - name: Run device suite and launch minified APK

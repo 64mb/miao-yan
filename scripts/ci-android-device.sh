@@ -5,7 +5,6 @@ set -euo pipefail
 cd "$(dirname "$0")/../MiaoYanAndroid"
 
 if [[ "${GITHUB_ACTIONS:-}" == true && -f "$RUNNER_TEMP/previous.apk" ]]; then
-    ./gradlew :app:assembleLocalRelease
     version=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts)
     ANDROID_SERIAL=$(adb get-serialno) bash ../scripts/test-android-upgrade.sh "$RUNNER_TEMP/previous.apk" app/build/outputs/apk/localRelease/app-localRelease.apk "$version"
     adb uninstall com.tw93.miaoyan.android
